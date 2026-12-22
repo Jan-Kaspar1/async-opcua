@@ -576,6 +576,64 @@ async fn x509_token_with_explicit_policy_uri_uses_that_policy() {
         .unwrap();
 }
 
+/// Accepts X509 user tokens by a field of the certificate, which its thumbprint does not give.
+struct X509CertificateAuthenticator {
+    subject_name: String,
+}
+
+#[async_trait]
+impl AuthManager for X509CertificateAuthenticator {
+    async fn authenticate_x509_certificate(
+        &self,
+        _endpoint: &ServerEndpoint,
+        certificate: &X509,
+    ) -> Result<UserToken, Error> {
+        if certificate.subject_name() == self.subject_name {
+            Ok(UserToken(self.subject_name.clone()))
+        } else {
+            Err(Error::new(
+                StatusCode::BadIdentityTokenRejected,
+                "Unexpected certificate",
+            ))
+        }
+    }
+
+    fn user_token_policies(&self, _endpoint: &ServerEndpoint) -> Vec<UserTokenPolicy> {
+        vec![UserTokenPolicy {
+            policy_id: "x509".into(),
+            token_type: UserTokenType::Certificate,
+            ..Default::default()
+        }]
+    }
+}
+
+#[tokio::test]
+async fn authenticator_receives_the_x509_user_certificate() {
+    let certificate =
+        X509::from_der(&std::fs::read("./tests/x509/user_cert.der").unwrap()).unwrap();
+    let server = test_server().with_authenticator(Arc::new(X509CertificateAuthenticator {
+        subject_name: certificate.subject_name(),
+    }));
+    let mut tester = Tester::new(server, true).await;
+    let (session, event_loop) = tester
+        .connect(
+            SecurityPolicy::Basic256Sha256,
+            MessageSecurityMode::SignAndEncrypt,
+            client_x509_token().unwrap(),
+        )
+        .await
+        .unwrap();
+    let event_loop = event_loop.spawn();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::select! {
+            true = session.wait_for_connection() => {}
+            status = event_loop => panic!("session was rejected: {status:?}"),
+        }
+    })
+    .await
+    .unwrap();
+}
+
 /// A server may send its certificate followed by the certificates that issued it (Part 6, 6.2.6),
 /// and send the chain in one place but not in the other: in the endpoint description, but only its
 /// own certificate in the CreateSession response. Part 4, 5.7.2.2 asks the client to check that

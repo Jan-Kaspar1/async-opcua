@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 
-use opcua_crypto::{SecurityPolicy, Thumbprint};
+use opcua_crypto::{SecurityPolicy, Thumbprint, X509};
 use opcua_types::{
     ByteString, Error, MessageSecurityMode, NodeId, StatusCode, UAString, UserTokenPolicy,
     UserTokenType,
@@ -128,6 +128,21 @@ pub trait AuthManager: Send + Sync + 'static {
             StatusCode::BadIdentityTokenRejected,
             "X509 identity token unsupported",
         ))
+    }
+
+    /// Validate the user's X509 certificate for `endpoint`. The server has already verified that
+    /// the client holds its private key, but not its issuer, validity period or revocation status.
+    /// This should return a user token associated with the user.
+    ///
+    /// The server calls this method. The default implementation passes the thumbprint of the
+    /// certificate to [`AuthManager::authenticate_x509_identity_token`].
+    async fn authenticate_x509_certificate(
+        &self,
+        endpoint: &ServerEndpoint,
+        certificate: &X509,
+    ) -> Result<UserToken, Error> {
+        self.authenticate_x509_identity_token(endpoint, &certificate.thumbprint())
+            .await
     }
 
     /// Validate the given issued identity token for `endpoint`.
