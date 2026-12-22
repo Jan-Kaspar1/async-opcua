@@ -10,7 +10,7 @@ async-opcua = { git = "https://github.com/Jan-Kaspar1/async-opcua", rev = "<comm
 
 | Commit | What it changes | API |
 |---|---|---|
-| Accept the ConditionId select clause | A client selects a ConditionId as OPC 10000-9 5.5.2 says | none |
+| Accept the ConditionId select clause | A client selects a ConditionId as OPC 10000-9 5.5.2 says, with an empty or a null browse path (two commits) | none |
 | Deliver refresh events | A `where` clause never holds back the events of a ConditionRefresh (OPC 10000-9 4.5) | none |
 | Separate queue sizes for event items | Queue size 0 is the server's default for events, 1 its minimum | `SubscriptionLimits::min_event_queue_size`, `default_event_queue_size` |
 | One event for several notifiers | Each monitored item gets it once | `SubscriptionEventNotifier::notify_nodes` |

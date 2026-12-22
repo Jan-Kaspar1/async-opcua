@@ -204,9 +204,8 @@ fn validate_select_clause(
     clause: SimpleAttributeOperand,
     type_tree: &dyn TypeTree,
 ) -> Result<ParsedSimpleAttributeOperand, StatusCode> {
-    let Some(path) = clause.browse_path else {
-        return Err(StatusCode::BadNodeIdUnknown);
-    };
+    // Clients also send an empty browse path as a null array.
+    let path = clause.browse_path.unwrap_or_default();
 
     let Ok(attribute_id) = AttributeId::from_u32(clause.attribute_id) else {
         return Err(StatusCode::BadAttributeIdInvalid);
@@ -518,6 +517,9 @@ mod tests {
             index_range: Default::default(),
         };
         assert!(validate_select_clause(clause(AttributeId::NodeId), &type_tree).is_ok());
+        let mut null_path = clause(AttributeId::NodeId);
+        null_path.browse_path = None;
+        assert!(validate_select_clause(null_path, &type_tree).is_ok());
         assert_eq!(
             validate_select_clause(clause(AttributeId::Value), &type_tree).err(),
             Some(StatusCode::BadAttributeIdInvalid)
