@@ -1,5 +1,7 @@
 # Introduction
 
+[See `PATCHES.md`: this branch is a published release with a few patches on top.]
+
 [![crates.io](https://img.shields.io/crates/v/async-opcua.svg)](https://crates.io/crates/async-opcua)
 [![Build Status](https://github.com/freeopcua/async-opcua/workflows/OPC%20UA%20for%20Rust/badge.svg)](https://github.com/freeopcua/async-opcua/actions/workflows/main.yml)
 [![Documentation](https://docs.rs/async-opcua/badge.svg)](https://docs.rs/async-opcua)
