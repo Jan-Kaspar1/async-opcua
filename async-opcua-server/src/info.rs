@@ -250,16 +250,24 @@ impl ServerInfo {
         }
     }
 
-    /// Get the list of discovery URLs on the server.
+    /// Get the list of discovery URLs on the server. A configured URL that is only a path,
+    /// such as `/`, is completed with the base endpoint.
     pub fn discovery_urls(&self) -> Option<Vec<UAString>> {
         if self.config.discovery_urls.is_empty() {
             None
         } else {
+            let base_endpoint = self.base_endpoint();
             Some(
                 self.config
                     .discovery_urls
                     .iter()
-                    .map(UAString::from)
+                    .map(|url| {
+                        if url.starts_with('/') {
+                            format!("{base_endpoint}{url}").into()
+                        } else {
+                            UAString::from(url)
+                        }
+                    })
                     .collect(),
             )
         }

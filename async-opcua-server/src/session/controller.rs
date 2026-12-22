@@ -401,6 +401,7 @@ impl SessionController {
             RequestMessage::FindServers(request) => {
                 let _h = span.enter();
                 let mut desc = self.info.config.application_description();
+                desc.discovery_urls = self.info.discovery_urls();
                 // Name the host that the client dialled, as GetEndpoints does.
                 if let Ok(hostname) = hostname_from_url(request.endpoint_url.as_ref()) {
                     desc.discovery_urls = desc

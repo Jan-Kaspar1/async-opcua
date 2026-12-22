@@ -671,6 +671,51 @@ async fn discovery_urls_name_the_host_the_client_dialled() {
     }
 }
 
+/// A discovery URL that is only a path, such as the default `/`, is completed with the address
+/// of the server. Full URLs keep their port and path.
+#[tokio::test]
+async fn discovery_urls_complete_a_bare_path() {
+    let test_id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = default_server()
+        .discovery_urls(vec![format!("opc.tcp://{}:{}", hostname(), addr.port())])
+        .pki_dir(format!("./pki-server/{test_id}"));
+    copy_shared_certs(test_id, &server.config().application_description());
+    let (server, handle) = server
+        .discovery_urls(vec!["/".into(), "opc.tcp://other:1234/path".into()])
+        .build()
+        .unwrap();
+    tokio::task::spawn(server.run_with(listener));
+    let _guard = handle.token().clone().drop_guard();
+
+    let client = default_client(test_id, true).client().unwrap();
+    let url = format!("opc.tcp://{addr}/");
+    let expected = Some(vec![
+        UAString::from(&url),
+        "opc.tcp://127.0.0.1:1234/path".into(),
+    ]);
+
+    let servers = client.find_servers(url.as_str(), None, None).await.unwrap();
+    assert_eq!(servers[0].discovery_urls, expected);
+
+    let endpoints = client
+        .get_server_endpoints_from_url(url.as_str())
+        .await
+        .unwrap();
+    assert_eq!(endpoints[0].server.discovery_urls, expected);
+
+    // Registration with a discovery server has no client to take the host from.
+    assert_eq!(
+        handle.info().registered_server().discovery_urls,
+        Some(vec![
+            format!("opc.tcp://{}:{}/", hostname(), addr.port()).into(),
+            "opc.tcp://other:1234/path".into(),
+        ])
+    );
+}
+
 #[tokio::test]
 async fn discovery_test() {
     let tester = Tester::new_default_server(true).await;
