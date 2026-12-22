@@ -231,6 +231,26 @@ fn validate_select_clause(
         });
     }
 
+    // An empty browse path names the instance of the type itself, so only its
+    // NodeId can be selected. This is how a client asks for the ConditionId of
+    // a condition (OPC 10000-9, 5.5.2, Table 10: ConditionType, an empty browse
+    // path, the NodeId attribute). The type tree holds no property under an
+    // empty path.
+    if path.is_empty() {
+        if type_tree.get(&clause.type_definition_id) != Some(NodeClass::ObjectType) {
+            return Err(StatusCode::BadNodeIdUnknown);
+        }
+        if attribute_id != AttributeId::NodeId {
+            return Err(StatusCode::BadAttributeIdInvalid);
+        }
+        return Ok(ParsedSimpleAttributeOperand {
+            type_definition_id: clause.type_definition_id,
+            browse_path: path,
+            attribute_id,
+            index_range: clause.index_range,
+        });
+    }
+
     let Some(node) = type_tree.find_type_prop_by_browse_path(&clause.type_definition_id, &path)
     else {
         return Err(StatusCode::BadNodeIdUnknown);
@@ -457,7 +477,10 @@ fn has_cycles(
 
 #[cfg(test)]
 mod tests {
-    use crate::{events::validation::validate_where_clause, DefaultTypeTree};
+    use crate::{
+        events::validation::{validate_select_clause, validate_where_clause},
+        DefaultTypeTree,
+    };
     use opcua_types::{
         AttributeId, ContentFilter, ContentFilterElement, ContentFilterResult, FilterOperator,
         NodeClass, NodeId, ObjectTypeId, Operand, SimpleAttributeOperand, StatusCode,
@@ -477,6 +500,34 @@ mod tests {
             }
         );
         assert!(filter.is_ok());
+    }
+
+    #[test]
+    fn test_condition_id_select_clause() {
+        let mut type_tree = DefaultTypeTree::new();
+        let condition: NodeId = ObjectTypeId::ConditionType.into();
+        type_tree.add_type_node(
+            &condition,
+            &ObjectTypeId::BaseEventType.into(),
+            NodeClass::ObjectType,
+        );
+        let clause = |attribute_id: AttributeId| SimpleAttributeOperand {
+            type_definition_id: condition.clone(),
+            browse_path: Some(vec![]),
+            attribute_id: attribute_id as u32,
+            index_range: Default::default(),
+        };
+        assert!(validate_select_clause(clause(AttributeId::NodeId), &type_tree).is_ok());
+        assert_eq!(
+            validate_select_clause(clause(AttributeId::Value), &type_tree).err(),
+            Some(StatusCode::BadAttributeIdInvalid)
+        );
+        let mut unknown = clause(AttributeId::NodeId);
+        unknown.type_definition_id = NodeId::new(1, "unknown");
+        assert_eq!(
+            validate_select_clause(unknown, &type_tree).err(),
+            Some(StatusCode::BadNodeIdUnknown)
+        );
     }
 
     #[test]
