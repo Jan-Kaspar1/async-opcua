@@ -9,7 +9,7 @@ use chrono::DateTime;
 use futures::StreamExt;
 use opcua::{
     server::{
-        address_space::{AccessLevel, VariableBuilder},
+        address_space::{AccessLevel, EventNotifier, ObjectBuilder, VariableBuilder},
         diagnostics::NamespaceMetadata,
         node_manager::memory::simple_node_manager,
         ServerHandle,
@@ -34,8 +34,8 @@ use opcua_crypto::{random, SecurityPolicy};
 use opcua_nodes::Event;
 use opcua_types::{
     ContentFilterBuilder, DataChangeFilter, DataChangeTrigger, DeadbandType, EventFilter,
-    ExtensionObject, LiteralOperand, MessageSecurityMode, ObjectTypeId, Operand, Range,
-    SimpleAttributeOperand,
+    ExtensionObject, LiteralOperand, LocalizedText, MessageSecurityMode, ObjectTypeId, Operand,
+    Range, SimpleAttributeOperand,
 };
 use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
 
@@ -1243,6 +1243,102 @@ async fn event_queue_size() {
         .await
         .unwrap();
     assert_eq!(res[0].result.revised_queue_size, 1);
+}
+
+#[tokio::test]
+async fn test_event_several_notifiers() {
+    let (tester, nm, session) = setup().await;
+
+    let server_id: NodeId = ObjectId::Server.into();
+    let area_id = nm.inner().next_node_id();
+    let equipment_id = nm.inner().next_node_id();
+    for id in [&area_id, &equipment_id] {
+        nm.inner().add_node(
+            nm.address_space(),
+            tester.handle.type_tree(),
+            ObjectBuilder::new(id, "Notifier", "Notifier")
+                .event_notifier(EventNotifier::SUBSCRIBE_TO_EVENTS)
+                .build()
+                .into(),
+            &ObjectId::ObjectsFolder.into(),
+            &ReferenceTypeId::Organizes.into(),
+            Some(&ObjectTypeId::BaseObjectType.into()),
+            Vec::new(),
+        );
+    }
+
+    let (notifs, _, mut events) = ChannelNotifications::new();
+    let sub_id = session
+        .create_subscription(Duration::from_millis(100), 100, 20, 1000, 0, true, notifs)
+        .await
+        .unwrap();
+    let items = [&server_id, &area_id, &equipment_id]
+        .into_iter()
+        .map(|id| MonitoredItemCreateRequest {
+            item_to_monitor: ReadValueId {
+                node_id: id.clone(),
+                attribute_id: AttributeId::EventNotifier as u32,
+                ..Default::default()
+            },
+            monitoring_mode: opcua::types::MonitoringMode::Reporting,
+            requested_parameters: MonitoringParameters {
+                queue_size: 10,
+                discard_oldest: true,
+                filter: ExtensionObject::new(EventFilter {
+                    select_clauses: Some(vec![SimpleAttributeOperand::new_value(
+                        ObjectTypeId::BaseEventType,
+                        "Message",
+                    )]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        })
+        .collect();
+    let res = session
+        .create_monitored_items(sub_id, TimestampsToReturn::Both, items)
+        .await
+        .unwrap();
+    assert!(res.iter().all(|r| r.result.status_code.is_good()));
+
+    let make_event = |message: &str| {
+        ProgressEventType::new_event_now(
+            ProgressEventType::event_type_id(),
+            random::byte_string(6),
+            message,
+            tester.handle.type_tree().read().namespaces(),
+        )
+    };
+    let evt = make_event("Several");
+    let last = make_event("Last");
+    let subscriptions = tester.handle.subscriptions();
+    // Neither a repeated node nor naming the server object gives duplicates.
+    subscriptions
+        .event_notifier()
+        .notify_nodes([&area_id, &equipment_id, &area_id, &server_id], &evt);
+    // The server object hears every event, also one without notifiers.
+    subscriptions.event_notifier().notify_nodes([], &last);
+
+    let mut received = Vec::new();
+    for _ in 0..4 {
+        let (item, fields) = timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        received.push((item.node_id, fields.unwrap().remove(0)));
+    }
+    for (id, message) in [
+        (&server_id, "Several"),
+        (&area_id, "Several"),
+        (&equipment_id, "Several"),
+        (&server_id, "Last"),
+    ] {
+        let expected = (id.clone(), Variant::from(LocalizedText::from(message)));
+        assert!(received.contains(&expected), "{expected:?}: {received:?}");
+    }
+    assert!(timeout(Duration::from_millis(300), events.recv())
+        .await
+        .is_err());
 }
 
 /// Number of monitored items the server still notifies when the value of `id` changes.

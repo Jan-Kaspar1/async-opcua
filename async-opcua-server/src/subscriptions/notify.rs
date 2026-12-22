@@ -1,6 +1,8 @@
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use opcua_nodes::Event;
-use opcua_types::{node_id::IntoNodeIdRef, AttributeId, DataValue, DateTime, ObjectId, Variant};
+use opcua_types::{
+    node_id::IntoNodeIdRef, AttributeId, DataValue, DateTime, NodeId, ObjectId, Variant,
+};
 use parking_lot::RwLockReadGuard;
 
 use crate::{
@@ -236,6 +238,44 @@ impl<'a, 'b> SubscriptionEventNotifier<'a, 'b> {
     pub fn notify(&mut self, node_id: impl IntoNodeIdRef<'a>, event: &'b dyn Event) {
         if let Some(mut batch) = self.notify_for(node_id) {
             batch.event(event);
+        }
+    }
+
+    /// Notify the subscription cache of a single new event with several notifier nodes,
+    /// for example an area and a piece of equipment in it.
+    ///
+    /// Each monitored item gets the event at most once. This includes items on the
+    /// server object, which get every event, whether or not it is in `node_ids`.
+    ///
+    /// # Arguments
+    ///
+    /// * `node_ids` - The node IDs of the notifiers of the event.
+    /// * `event` - The event to notify the server of.
+    pub fn notify_nodes<'c>(
+        &mut self,
+        node_ids: impl IntoIterator<Item = &'c NodeId>,
+        event: &'b dyn Event,
+    ) {
+        let server_id = ObjectId::Server.into();
+        // A monitored item is only ever registered on a single node, so distinct nodes
+        // are enough to avoid duplicates.
+        let mut nodes = HashSet::new();
+        nodes.insert(&server_id);
+        for id in node_ids {
+            nodes.insert(id);
+        }
+        for id in nodes {
+            if let Some(items) = self.lock.monitored_items.get(&MonitoredItemKeyRef {
+                id: id.into_node_id_ref(),
+                attribute_id: AttributeId::EventNotifier,
+            }) {
+                SubscriptionEventNotifierBatch {
+                    items,
+                    items_2: None,
+                    by_subscription: &mut self.by_subscription,
+                }
+                .event(event);
+            }
         }
     }
 }
