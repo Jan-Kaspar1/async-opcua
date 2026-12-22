@@ -510,6 +510,9 @@ impl SubscriptionCache {
     /// may not have monitored items.
     /// This is potentially much more efficient than simply notifying blindly, but is
     /// also somewhat harder to use.
+    ///
+    /// The index range passed to `sample` is always `NumericRange::None`, since the monitored
+    /// item applies its own index range to the sampled value.
     pub fn maybe_notify<'a>(
         &self,
         items: impl Iterator<Item = (&'a NodeId, AttributeId)>,
@@ -520,7 +523,7 @@ impl SubscriptionCache {
             if let Some(mut batch) = notif.notify_for(id, attribute_id) {
                 for (handle, entry) in batch.entries() {
                     if let Some(value) =
-                        sample(id, attribute_id, &entry.index_range, &entry.data_encoding)
+                        sample(id, attribute_id, &NumericRange::None, &entry.data_encoding)
                     {
                         batch.data_value_to_item(value, handle);
                     }

@@ -39,7 +39,8 @@ impl<'a> SubscriptionDataNotifierBatch<'a> {
         }
     }
 
-    /// Submit a data value to a specific monitored item.
+    /// Submit a data value to a specific monitored item. This should be the whole value,
+    /// the monitored item applies its own index range.
     pub fn data_value_to_item(
         &mut self,
         value: impl Into<DataValue>,

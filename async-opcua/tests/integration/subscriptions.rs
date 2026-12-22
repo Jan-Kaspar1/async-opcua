@@ -1,4 +1,8 @@
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicI32, Ordering},
+    time::Duration,
+};
 
 use crate::utils::{
     default_client, default_server, test_server, ChannelNotifications, TestNodeManager, Tester,
@@ -11,13 +15,13 @@ use opcua::{
     server::{
         address_space::{AccessLevel, EventNotifier, ObjectBuilder, VariableBuilder},
         diagnostics::NamespaceMetadata,
-        node_manager::memory::simple_node_manager,
+        node_manager::memory::{simple_node_manager, SimpleNodeManager},
         ServerHandle,
     },
     types::{
         AttributeId, DataTypeId, DataValue, MonitoredItemCreateRequest, MonitoredItemModifyRequest,
-        MonitoringMode, MonitoringParameters, NodeId, ObjectId, ReadValueId, ReferenceTypeId,
-        StatusCode, TimestampsToReturn, VariableId, VariableTypeId, Variant,
+        MonitoringMode, MonitoringParameters, NodeId, NumericRange, ObjectId, ReadValueId,
+        ReferenceTypeId, StatusCode, TimestampsToReturn, VariableId, VariableTypeId, Variant,
     },
 };
 use opcua_client::{
@@ -1630,6 +1634,115 @@ async fn monitor_unknown_node() {
 
     assert_eq!(res[0].result.status_code, StatusCode::BadNodeIdUnknown);
     assert_eq!(res[1].result.status_code, StatusCode::BadNodeIdUnknown);
+}
+
+/// The index range of a monitored item must be applied exactly once, to the initial value as well
+/// as to sampled and notified values.
+#[tokio::test]
+async fn monitored_item_index_range() {
+    let namespace = NamespaceMetadata {
+        namespace_uri: "urn:simple".to_owned(),
+        ..Default::default()
+    };
+    let server = default_server().with_node_manager(simple_node_manager(namespace, "simple"));
+    let mut tester = Tester::new(server, false).await;
+    let nm = tester
+        .handle
+        .node_managers()
+        .get_of_type::<SimpleNodeManager>()
+        .unwrap();
+    let ns = tester.handle.get_namespace_index("urn:simple").unwrap();
+    let stored = NodeId::new(ns, "stored");
+    let sampled = NodeId::new(ns, "sampled");
+    for id in [&stored, &sampled] {
+        VariableBuilder::new(id, "Array", "Array")
+            .data_type(DataTypeId::Int32)
+            .value(vec![1, 2, 3])
+            .organized_by(ObjectId::ObjectsFolder)
+            .insert(&mut *nm.address_space().write());
+    }
+    // The first element changes on each read, the last one is ten times larger.
+    let reads = AtomicI32::new(0);
+    nm.inner()
+        .add_read_callback(sampled.clone(), move |range, _, _| {
+            let n = reads.fetch_add(1, Ordering::Relaxed) + 1;
+            let value = Variant::from(vec![n, 0, n * 10]).range_of(range)?;
+            Ok(DataValue::new_now(value))
+        });
+
+    let session = tester
+        .connect_and_wait(
+            SecurityPolicy::None,
+            MessageSecurityMode::None,
+            IdentityToken::Anonymous,
+        )
+        .await
+        .unwrap();
+    let ranged = |node_id: NodeId, index| {
+        let mut item = MonitoredItemCreateRequest::from(node_id);
+        item.item_to_monitor.index_range = NumericRange::Index(index);
+        item
+    };
+
+    // One subscription per item, so that each has its own channel.
+    let mut channels = Vec::new();
+    for item in [
+        ranged(stored.clone(), 2),
+        ranged(sampled, 2),
+        ranged(VariableId::Server_NamespaceArray.into(), 1),
+    ] {
+        let (notifs, data, _) = ChannelNotifications::new();
+        let sub_id = session
+            .create_subscription(Duration::from_millis(100), 100, 20, 1000, 0, true, notifs)
+            .await
+            .unwrap();
+        let res = session
+            .create_monitored_items(sub_id, TimestampsToReturn::Both, vec![item])
+            .await
+            .unwrap();
+        assert_eq!(res[0].result.status_code, StatusCode::Good);
+        channels.push(data);
+    }
+    let [stored_data, sampled_data, core_data] = &mut channels[..] else {
+        unreachable!()
+    };
+
+    assert_eq!(next_value(stored_data).await, Variant::from(vec![3]));
+    nm.set_value(
+        tester.handle.subscriptions(),
+        &stored,
+        None,
+        DataValue::new_now(vec![4, 5, 6]),
+    )
+    .unwrap();
+    assert_eq!(next_value(stored_data).await, Variant::from(vec![6]));
+    tester.handle.subscriptions().notify_data_change(
+        [(
+            DataValue::new_now(vec![7, 8, 9]),
+            &stored,
+            AttributeId::Value,
+        )]
+        .into_iter(),
+    );
+    assert_eq!(next_value(stored_data).await, Variant::from(vec![9]));
+
+    assert_eq!(next_value(sampled_data).await, Variant::from(vec![10]));
+    assert_eq!(next_value(sampled_data).await, Variant::from(vec![20]));
+
+    let Variant::Array(uris) = next_value(core_data).await else {
+        panic!("Expected array value");
+    };
+    assert_eq!(uris.values.len(), 1);
+}
+
+/// Wait for the next data change, which must have a good status.
+async fn next_value(data: &mut UnboundedReceiver<(ReadValueId, DataValue)>) -> Variant {
+    let (_, value) = timeout(Duration::from_secs(5), data.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(value.status(), StatusCode::Good);
+    value.value.unwrap()
 }
 
 /// Notifications emitted by a node manager while it is creating a monitored item must reach the

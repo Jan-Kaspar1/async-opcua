@@ -173,7 +173,7 @@ impl InMemoryNodeManagerImpl for CoreNodeManagerImpl {
             let value = self.read_node_value(
                 context,
                 &address_space,
-                node.item_to_monitor(),
+                &node.value_to_read(),
                 0.0,
                 node.timestamps_to_return(),
             );

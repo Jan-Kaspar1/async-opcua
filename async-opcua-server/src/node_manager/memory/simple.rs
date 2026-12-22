@@ -190,12 +190,12 @@ impl InMemoryNodeManagerImpl for SimpleNodeManagerImpl {
         address_space: &RwLock<AddressSpace>,
         items: &mut [&mut &mut CreateMonitoredItem],
     ) {
-        let to_read: Vec<_> = items.iter().map(|r| r.item_to_monitor()).collect();
+        let to_read: Vec<_> = items.iter().map(|r| r.value_to_read()).collect();
         let values = self
             .read_values(
                 context,
                 address_space,
-                &to_read,
+                &to_read.iter().collect::<Vec<_>>(),
                 0.0,
                 TimestampsToReturn::Both,
             )
@@ -216,13 +216,12 @@ impl InMemoryNodeManagerImpl for SimpleNodeManagerImpl {
 
             if let Some(cb) = cbs.get(rf).cloned() {
                 let tss = node.timestamps_to_return();
-                let index_range = node.item_to_monitor().index_range.clone();
 
                 self.samplers.add_sampler(
                     node.item_to_monitor().node_id.clone(),
                     AttributeId::Value,
                     move || {
-                        Some(match cb(&index_range, tss, 0.0) {
+                        Some(match cb(&NumericRange::None, tss, 0.0) {
                             Err(e) => DataValue {
                                 status: Some(e),
                                 ..Default::default()

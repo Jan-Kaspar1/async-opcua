@@ -115,12 +115,12 @@ pub trait InMemoryNodeManagerImpl: Send + Sync + 'static {
         address_space: &RwLock<AddressSpace>,
         items: &mut [&mut &mut CreateMonitoredItem],
     ) {
-        let to_read: Vec<_> = items.iter().map(|r| r.item_to_monitor()).collect();
+        let to_read: Vec<_> = items.iter().map(|r| r.value_to_read()).collect();
         let values = self
             .read_values(
                 context,
                 address_space,
-                &to_read,
+                &to_read.iter().collect::<Vec<_>>(),
                 0.0,
                 TimestampsToReturn::Both,
             )

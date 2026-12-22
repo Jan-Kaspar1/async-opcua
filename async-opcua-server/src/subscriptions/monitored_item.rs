@@ -223,7 +223,8 @@ impl CreateMonitoredItem {
         }
     }
 
-    /// Set the initial value of the monitored item.
+    /// Set the initial value of the monitored item. This should be the whole value,
+    /// the monitored item applies its own index range, see [`CreateMonitoredItem::value_to_read`].
     pub fn set_initial_value(&mut self, value: DataValue) {
         self.initial_value = Some(value);
     }
@@ -241,6 +242,15 @@ impl CreateMonitoredItem {
     /// Attribute to monitor.
     pub fn item_to_monitor(&self) -> &ParsedReadValueId {
         &self.item_to_monitor
+    }
+
+    /// The read to perform to get a value for this item. This is `item_to_monitor` without
+    /// the index range, which the monitored item applies to every value it receives.
+    pub fn value_to_read(&self) -> ParsedReadValueId {
+        ParsedReadValueId {
+            index_range: NumericRange::None,
+            ..self.item_to_monitor.clone()
+        }
     }
 
     /// Requested monitoring mode.
