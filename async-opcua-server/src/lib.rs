@@ -77,6 +77,10 @@ pub mod constants {
     pub const MIN_SAMPLING_INTERVAL_MS: f64 = SUBSCRIPTION_TIMER_RATE_MS as f64;
     /// Maximum data change queue allowed by clients on monitored items
     pub const MAX_DATA_CHANGE_QUEUE_SIZE: usize = 10;
+    /// Minimum queue size on monitored items for events
+    pub const MIN_EVENT_QUEUE_SIZE: usize = 100;
+    /// Default queue size on monitored items for events
+    pub const DEFAULT_EVENT_QUEUE_SIZE: usize = 1000;
     /// Maximum time in MS that a session can be inactive before a timeout
     pub const MAX_SESSION_TIMEOUT: u64 = 60_000;
     /// Default keep alive count

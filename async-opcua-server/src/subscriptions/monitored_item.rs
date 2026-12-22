@@ -7,8 +7,8 @@ use tracing::{error, warn};
 use super::MonitoredItemHandle;
 use crate::{info::ServerInfo, node_manager::ParsedReadValueId};
 use opcua_types::{
-    match_extension_object_owned, DataChangeFilter, DataChangeTrigger, DataValue, DateTime,
-    Deadband, EventFieldList, EventFilter, EventFilterResult, ExtensionObject,
+    match_extension_object_owned, AttributeId, DataChangeFilter, DataChangeTrigger, DataValue,
+    DateTime, Deadband, EventFieldList, EventFilter, EventFilterResult, ExtensionObject,
     MonitoredItemCreateRequest, MonitoredItemModifyRequest, MonitoredItemNotification,
     MonitoringMode, NumericRange, ParsedDataChangeFilter, StatusCode, StatusCodeInfoType,
     TimestampsToReturn, Variant,
@@ -132,12 +132,22 @@ fn sanitize_sampling_interval(info: &ServerInfo, requested_sampling_interval: f6
 }
 
 /// Takes the requested queue size and ensures it is within the range supported by the server
-fn sanitize_queue_size(info: &ServerInfo, requested_queue_size: usize) -> usize {
-    if requested_queue_size == 0 || requested_queue_size == 1 {
+fn sanitize_queue_size(info: &ServerInfo, requested_queue_size: usize, is_event: bool) -> usize {
+    if is_event {
+        // For event monitored items 0 is the default queue size, 1 the minimum and
+        // MaxUInt32 the maximum the server supports for event notifications.
+        let limits = &info.config.limits.subscriptions;
+        let queue_size = match requested_queue_size {
+            0 => limits.default_event_queue_size,
+            size => size,
+        };
+        queue_size
+            .max(limits.min_event_queue_size)
+            .min(limits.max_monitored_item_queue_size)
+            .max(1)
+    } else if requested_queue_size == 0 || requested_queue_size == 1 {
         // For data monitored items 0 -> 1
-        // Future - for event monitored items, queue size should be the default queue size for event notifications
         1
-    // Future - for event monitored items, the minimum queue size the server requires for event notifications
     } else if requested_queue_size
         > info
             .config
@@ -149,8 +159,6 @@ fn sanitize_queue_size(info: &ServerInfo, requested_queue_size: usize) -> usize 
             .limits
             .subscriptions
             .max_monitored_item_queue_size
-    // Future - for event monitored items MaxUInt32 returns the maximum queue size the server support
-    // for event notifications
     } else {
         requested_queue_size
     }
@@ -170,7 +178,11 @@ impl CreateMonitoredItem {
             FilterType::from_filter(req.requested_parameters.filter, eu_range, type_tree);
         let sampling_interval =
             sanitize_sampling_interval(info, req.requested_parameters.sampling_interval);
-        let queue_size = sanitize_queue_size(info, req.requested_parameters.queue_size as usize);
+        let queue_size = sanitize_queue_size(
+            info,
+            req.requested_parameters.queue_size as usize,
+            req.item_to_monitor.attribute_id == AttributeId::EventNotifier as u32,
+        );
 
         let (filter, mut status) = match filter {
             Ok(s) => (s, StatusCode::BadNodeIdUnknown),
@@ -413,8 +425,11 @@ impl MonitoredItem {
         let parsed_sampling_interval =
             sanitize_sampling_interval(info, request.requested_parameters.sampling_interval);
         self.sampling_interval = parse_sampling_interval(parsed_sampling_interval);
-        self.queue_size =
-            sanitize_queue_size(info, request.requested_parameters.queue_size as usize);
+        self.queue_size = sanitize_queue_size(
+            info,
+            request.requested_parameters.queue_size as usize,
+            self.item_to_monitor.attribute_id == AttributeId::EventNotifier,
+        );
         self.client_handle = request.requested_parameters.client_handle;
         self.discard_oldest = request.requested_parameters.discard_oldest;
 

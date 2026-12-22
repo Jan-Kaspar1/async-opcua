@@ -17,7 +17,7 @@ use opcua::{
     types::{
         AttributeId, DataTypeId, DataValue, MonitoredItemCreateRequest, MonitoredItemModifyRequest,
         MonitoringMode, MonitoringParameters, NodeId, ObjectId, ReadValueId, ReferenceTypeId,
-        StatusCode, TimestampsToReturn, VariableTypeId, Variant,
+        StatusCode, TimestampsToReturn, VariableId, VariableTypeId, Variant,
     },
 };
 use opcua_client::{
@@ -1117,6 +1117,132 @@ async fn test_event_subscriptions() {
         Variant::from(DateTime::from_timestamp(10_000, 0).unwrap()),
         evt[3]
     );
+}
+
+#[tokio::test]
+async fn event_queue_size() {
+    let mut server = test_server();
+    let limits = &mut server.limits_mut().subscriptions;
+    limits.min_event_queue_size = 5;
+    limits.default_event_queue_size = 20;
+    limits.max_monitored_item_queue_size = 50;
+    let mut tester = Tester::new(server, false).await;
+    let (session, lp) = tester.connect_default().await.unwrap();
+    lp.spawn();
+    timeout(Duration::from_secs(2), session.wait_for_connection())
+        .await
+        .unwrap();
+
+    let (notifs, _, mut events) = ChannelNotifications::new();
+    let sub_id = session
+        .create_subscription(Duration::from_millis(100), 100, 20, 1000, 0, true, notifs)
+        .await
+        .unwrap();
+
+    let server_id: NodeId = ObjectId::Server.into();
+    let event_params = |queue_size| MonitoringParameters {
+        queue_size,
+        discard_oldest: true,
+        filter: ExtensionObject::new(EventFilter {
+            select_clauses: Some(vec![SimpleAttributeOperand::new_value(
+                ObjectTypeId::BaseEventType,
+                "EventId",
+            )]),
+            where_clause: ContentFilterBuilder::new()
+                .of_type(LiteralOperand::from(ObjectTypeId::ProgressEventType))
+                .build(),
+        }),
+        ..Default::default()
+    };
+
+    // Requested and revised queue sizes. The last item created is the one used below.
+    let sizes = [(0, 20), (3, 5), (30, 30), (u32::MAX, 50), (1, 5)];
+    let mut item_id = 0;
+    for (requested, revised) in sizes {
+        if item_id != 0 {
+            session
+                .delete_monitored_items(sub_id, &[item_id])
+                .await
+                .unwrap();
+        }
+        let res = session
+            .create_monitored_items(
+                sub_id,
+                TimestampsToReturn::Both,
+                vec![MonitoredItemCreateRequest {
+                    item_to_monitor: ReadValueId {
+                        node_id: server_id.clone(),
+                        attribute_id: AttributeId::EventNotifier as u32,
+                        ..Default::default()
+                    },
+                    monitoring_mode: MonitoringMode::Reporting,
+                    requested_parameters: event_params(requested),
+                }],
+            )
+            .await
+            .unwrap();
+        assert_eq!(res[0].result.status_code, StatusCode::Good);
+        assert_eq!(res[0].result.revised_queue_size, revised);
+        item_id = res[0].result.monitored_item_id;
+    }
+
+    // A burst of events reaches the client in full.
+    let burst: Vec<_> = (0..5u8)
+        .map(|i| {
+            ProgressEventType::new_event_now(
+                ProgressEventType::event_type_id(),
+                vec![i].into(),
+                "Hello",
+                tester.handle.type_tree().read().namespaces(),
+            )
+        })
+        .collect();
+    tester
+        .handle
+        .subscriptions()
+        .notify_events(burst.iter().map(|e| (e as &dyn Event, &server_id)));
+    for i in 0..5u8 {
+        let (_, fields) = timeout(Duration::from_millis(500), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fields.unwrap()[0], Variant::ByteString(vec![i].into()));
+    }
+
+    for (requested, revised) in sizes {
+        let res = session
+            .modify_monitored_items(
+                sub_id,
+                TimestampsToReturn::Both,
+                &[MonitoredItemModifyRequest {
+                    monitored_item_id: item_id,
+                    requested_parameters: event_params(requested),
+                }],
+            )
+            .await
+            .unwrap();
+        assert_eq!(res[0].status_code, StatusCode::Good);
+        assert_eq!(res[0].revised_queue_size, revised);
+    }
+
+    // Data items still get a queue size of 1.
+    let res = session
+        .create_monitored_items(
+            sub_id,
+            TimestampsToReturn::Both,
+            vec![MonitoredItemCreateRequest {
+                item_to_monitor: ReadValueId {
+                    node_id: VariableId::Server_ServerStatus_State.into(),
+                    attribute_id: AttributeId::Value as u32,
+                    ..Default::default()
+                },
+                monitoring_mode: MonitoringMode::Reporting,
+                requested_parameters: MonitoringParameters::default(),
+            }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(res[0].result.revised_queue_size, 1);
 }
 
 /// Number of monitored items the server still notifies when the value of `id` changes.

@@ -108,6 +108,14 @@ pub struct SubscriptionLimits {
     /// Maximum number of values in a monitored item queue
     #[serde(default = "defaults::max_monitored_item_queue_size")]
     pub max_monitored_item_queue_size: usize,
+    /// Minimum number of events in the queue of a monitored item for events.
+    /// Limited by `max_monitored_item_queue_size`.
+    #[serde(default = "defaults::min_event_queue_size")]
+    pub min_event_queue_size: usize,
+    /// Default number of events in the queue of a monitored item for events, used if the
+    /// client sets it to 0. Limited by `max_monitored_item_queue_size`.
+    #[serde(default = "defaults::default_event_queue_size")]
+    pub default_event_queue_size: usize,
     /// Maximum lifetime count (3 times as large as max keep alive)
     #[serde(default = "defaults::max_lifetime_count")]
     pub max_lifetime_count: u32,
@@ -129,6 +137,8 @@ impl Default for SubscriptionLimits {
             default_keep_alive_count: defaults::default_keep_alive_count(),
             max_monitored_items_per_sub: defaults::max_monitored_items_per_sub(),
             max_monitored_item_queue_size: defaults::max_monitored_item_queue_size(),
+            min_event_queue_size: defaults::min_event_queue_size(),
+            default_event_queue_size: defaults::default_event_queue_size(),
             max_lifetime_count: defaults::max_lifetime_count(),
             max_notifications_per_publish: defaults::max_notifications_per_publish(),
         }
@@ -280,6 +290,12 @@ mod defaults {
     pub(super) fn max_monitored_item_queue_size() -> usize {
         constants::MAX_DATA_CHANGE_QUEUE_SIZE
     }
+    pub(super) fn min_event_queue_size() -> usize {
+        constants::MIN_EVENT_QUEUE_SIZE
+    }
+    pub(super) fn default_event_queue_size() -> usize {
+        constants::DEFAULT_EVENT_QUEUE_SIZE
+    }
     pub(super) fn max_lifetime_count() -> u32 {
         constants::MAX_KEEP_ALIVE_COUNT * 3
     }
@@ -382,6 +398,8 @@ mod tests {
                     default_keep_alive_count: 10,
                     max_monitored_items_per_sub: 0,
                     max_monitored_item_queue_size: 10,
+                    min_event_queue_size: 100,
+                    default_event_queue_size: 1_000,
                     max_lifetime_count: 90_000,
                     max_notifications_per_publish: 0,
                 },
