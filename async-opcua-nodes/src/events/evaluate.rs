@@ -4,8 +4,8 @@ use regex::Regex;
 use tracing::error;
 
 use opcua_types::{
-    AttributeId, EventFieldList, FilterOperator, NodeId, NumericRange, QualifiedName, Variant,
-    VariantScalarTypeId, VariantTypeId,
+    AttributeId, EventFieldList, FilterOperator, NodeId, NumericRange, ObjectTypeId, QualifiedName,
+    Variant, VariantScalarTypeId, VariantTypeId,
 };
 
 use crate::TypeTree;
@@ -27,7 +27,11 @@ impl ParsedEventFilter {
         client_handle: u32,
         type_tree: &dyn TypeTree,
     ) -> Option<EventFieldList> {
-        if !self.content_filter.evaluate(event, type_tree) {
+        // The refresh events frame a ConditionRefresh. They ignore the where
+        // clause and always reach the client (OPC 10000-9, 4.5).
+        if !is_refresh_event(event.event_type_id(), type_tree)
+            && !self.content_filter.evaluate(event, type_tree)
+        {
             return None;
         }
 
@@ -41,6 +45,21 @@ impl ParsedEventFilter {
             event_fields: Some(fields),
         })
     }
+}
+
+/// Whether `event_type` is one of the three refresh event types of
+/// OPC 10000-9, 4.5, or a subtype of one.
+fn is_refresh_event(event_type: &NodeId, type_tree: &dyn TypeTree) -> bool {
+    [
+        ObjectTypeId::RefreshStartEventType,
+        ObjectTypeId::RefreshEndEventType,
+        ObjectTypeId::RefreshRequiredEventType,
+    ]
+    .into_iter()
+    .any(|refresh| {
+        let refresh: NodeId = refresh.into();
+        *event_type == refresh || type_tree.is_subtype_of(event_type, &refresh)
+    })
 }
 
 /// Evaluate an operand of a filter element.
@@ -615,6 +634,34 @@ mod tests {
                 own_namespace_index: 1,
             }
         }
+    }
+
+    #[test]
+    fn refresh_events_ignore_the_where_clause() {
+        let type_tree = type_tree();
+        // A where clause that lets nothing through.
+        let nothing = ContentFilter {
+            elements: Some(vec![ContentFilterElement::from((
+                FilterOperator::Equals,
+                vec![Operand::literal(1), Operand::literal(2)],
+            ))]),
+        };
+        let (_, filter) = ParsedEventFilter::new(
+            EventFilter {
+                select_clauses: None,
+                where_clause: nothing,
+            },
+            &type_tree,
+        );
+        let filter = filter.unwrap();
+        let delivered = |type_id: ObjectTypeId| {
+            let event = BaseEventType::new(type_id, ByteString::null(), "", DateTime::now());
+            filter.evaluate(&event, 1, &type_tree).is_some()
+        };
+        assert!(delivered(ObjectTypeId::RefreshStartEventType));
+        assert!(delivered(ObjectTypeId::RefreshEndEventType));
+        assert!(delivered(ObjectTypeId::RefreshRequiredEventType));
+        assert!(!delivered(ObjectTypeId::BaseEventType));
     }
 
     fn type_tree() -> DefaultTypeTree {
