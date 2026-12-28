@@ -20,3 +20,4 @@ name = "opcua_core_namespace"
 [dependencies]
 async-opcua-types = { path = "../async-opcua-types", version = "0.20.1" }
 async-opcua-nodes = { path = "../async-opcua-nodes", version = "0.20.1" }
+miniz_oxide = "0.9.1"

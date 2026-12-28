@@ -17,13 +17,14 @@ async-opcua = { git = "https://github.com/Jan-Kaspar1/async-opcua", rev = "<comm
 | Index range applied once | A monitored item with an index range gets its value | `CreateMonitoredItem::value_to_read` |
 | Complete bare discovery paths | FindServers answers an address, not `/` | none |
 | User certificate at login | An authenticator sees the whole certificate | `AuthManager::authenticate_x509_certificate` |
+| Core namespace as data | The standard nodes come from a file of 0.14 MB in place of about 5 MB of code. After a new code generation: `WRITE_CORE_NODES=1 cargo test -p async-opcua-core-namespace` | none |
 
 ## Moving to the next release
 
 1. Fetch the new release tag from https://github.com/FreeOpcUa/async-opcua and make
    `patched/<new version>` from it.
 2. Cherry-pick the commits above. Drop each one whose test passes on the release without it.
-3. Run `cargo test -p async-opcua -p async-opcua-server -p async-opcua-nodes --all-features`,
+3. Run `cargo test -p async-opcua -p async-opcua-server -p async-opcua-nodes -p async-opcua-core-namespace --all-features`,
    `cargo clippy --all-targets --all-features` and `cargo fmt --all --check`.
 4. Name the new commit where the branch is used. Never rebase or delete a branch that is in use:
    builds name its commits.
